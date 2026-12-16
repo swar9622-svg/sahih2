@@ -3244,8 +3244,51 @@ function createAnswerGrid(result, include, page = null) {
 
 function openResultZoom(src){
   const overlay=document.createElement('div'); overlay.className='result-zoom-overlay';
+  overlay.style.cssText='touch-action:none;overflow:hidden;cursor:default';
   const image=document.createElement('img'); image.src=src; image.alt='ورقة الإجابة كاملة مع الاسم والفصل وجدول الخيارات والتصحيح';
-  overlay.append(image); overlay.addEventListener('click',()=>overlay.remove());
+  image.draggable=false;
+  image.style.cssText='touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:grab';
+  overlay.append(image);
+  let scale=1, x=0, y=0, lastTap=0, moved=false, closeTimer=0;
+  const points=new Map();
+  const apply=()=>{
+    const maxX=Math.max(0,(image.offsetWidth*scale-overlay.clientWidth)/2), maxY=Math.max(0,(image.offsetHeight*scale-overlay.clientHeight)/2);
+    x=Math.max(-maxX,Math.min(maxX,x)); y=Math.max(-maxY,Math.min(maxY,y));
+    image.style.transform=`translate(${x}px,${y}px) scale(${scale})`;
+  };
+  // التكبير حول النقطة (cx, cy) حتى تبقى تحت الإصبع
+  const zoomAt=(next,cx,cy)=>{
+    next=Math.max(1,Math.min(8,next));
+    const box=overlay.getBoundingClientRect(), px=cx-box.left-box.width/2, py=cy-box.top-box.height/2, k=next/scale;
+    x=px-(px-x)*k; y=py-(py-y)*k; scale=next; apply();
+  };
+  image.addEventListener('pointerdown',e=>{
+    e.preventDefault(); image.setPointerCapture(e.pointerId);
+    clearTimeout(closeTimer);
+    if(!points.size) moved=false;
+    points.set(e.pointerId,{x:e.clientX,y:e.clientY,sx:e.clientX,sy:e.clientY});
+  });
+  image.addEventListener('pointermove',e=>{
+    const p=points.get(e.pointerId); if(!p) return;
+    const before=[...points.values()].map(q=>({x:q.x,y:q.y}));
+    p.x=e.clientX; p.y=e.clientY;
+    if(Math.hypot(p.x-p.sx,p.y-p.sy)>8) moved=true;
+    const after=[...points.values()];
+    if(after.length===1){ x+=after[0].x-before[0].x; y+=after[0].y-before[0].y; apply(); return; }
+    const mid=a=>({x:(a[0].x+a[1].x)/2,y:(a[0].y+a[1].y)/2}), dist=a=>Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y)||1;
+    const from=mid(before), to=mid(after); moved=true;
+    x+=to.x-from.x; y+=to.y-from.y;
+    zoomAt(scale*dist(after)/dist(before),to.x,to.y);
+  });
+  const release=e=>{
+    if(!points.delete(e.pointerId)||e.type!=='pointerup'||points.size||moved) return;
+    clearTimeout(closeTimer);
+    if(e.timeStamp-lastTap<320){ zoomAt(scale>1?1:3,e.clientX,e.clientY); lastTap=0; }
+    else { lastTap=e.timeStamp; closeTimer=setTimeout(()=>overlay.remove(),320); } // نقرة واحدة تغلق
+  };
+  image.addEventListener('pointerup',release); image.addEventListener('pointercancel',release);
+  overlay.addEventListener('wheel',e=>{e.preventDefault(); zoomAt(scale*(e.deltaY<0?1.15:1/1.15),e.clientX,e.clientY);},{passive:false});
+  overlay.addEventListener('click',e=>{e.stopPropagation(); if(e.target===overlay) overlay.remove();});
   document.body.append(overlay);
 }
 const nameStripCache=new Map();
