@@ -566,6 +566,7 @@ h1 { font-size: clamp(32px, 5.2vw, 48px); margin: 10px 0 8px; }
           <label class="builder-field" for="optionCount"><span>الخيارات لكل سؤال</span><select id="optionCount"><option value="2">خياران</option><option value="3">٣ خيارات</option><option value="4" selected>٤ خيارات</option><option value="5">٥ خيارات</option><option value="6">٦ خيارات</option></select></label>
           <label class="builder-field" for="pageCount"><span>صور الجدول</span><select id="pageCount"><option value="1">صورة واحدة</option><option value="2">صورتان (وجهان)</option></select></label>
           <label class="builder-field" for="questionOrder"><span>ترتيب الأسئلة</span><select id="questionOrder"><option value="sequential" selected>توالي: عمودًا بعد عمود</option><option value="parallel">توازي: صفًا بعد صف</option></select></label>
+          <label class="builder-field" for="questionSize"><span>حجم النموذج</span><select id="questionSize"><option value="standard" selected>قياسي (افتراضي)</option><option value="small">أصغر</option><option value="compact">مضغوط</option></select></label>
         </div>
         <div class="sheet-preview-wrap">
           <canvas id="formPreview" width="900" height="1273" aria-label="معاينة ورقة الإجابة القابلة للطباعة"></canvas>
@@ -807,6 +808,8 @@ const LAYOUT_VERSION = 8;
 const COLUMN_GUTTER = 84;
 const LEGACY_COLUMN_GUTTER = 30;
 const PREVIOUS_COLUMN_GUTTER = 48;
+const normalizeQuestionSize = value => value === 'small' || value === 'compact' ? value : 'standard';
+const QUESTION_SIZE_SCALE = { standard: 1, small: 0.88, compact: 0.76 };
 const OPTION_X = [0.5856, 0.4604, 0.3369, 0.2126];
 const ROW_Y = [0.1984, 0.2606, 0.3224, 0.3846, 0.4468, 0.5096, 0.5718, 0.6346, 0.6968, 0.7596, 0.8218, 0.8817];
 const GRID_X = [0.150, 0.274, 0.398, 0.523, 0.646, 0.857];
@@ -1300,6 +1303,8 @@ function getQuestionLayout(format = {}) {
   const requestedColumns = Math.max(1, Math.min(4, Math.round(Number(format.columns) || 1)));
   const optionCount = Math.max(2, Math.min(6, Math.round(Number(format.optionCount) || 4)));
   const questionOrder = format.questionOrder === 'parallel' ? 'parallel' : 'sequential';
+  const questionSize = normalizeQuestionSize(format.questionSize);
+  const sizeScale = QUESTION_SIZE_SCALE[questionSize];
   // النماذج الجديدة تستخدم تخطيطًا ديناميكيًا حتى مع ١٢ سؤالًا وعمود واحد.
   // يبقى قالب legacy متاحًا فقط عند طلبه صراحةً للتوافق مع أوراق قديمة.
   const legacy = format.legacy === true && questionCount === 12 && requestedColumns === 1 && optionCount === 4;
@@ -1309,7 +1314,8 @@ function getQuestionLayout(format = {}) {
   const sameFormat = saved && saved.code === format.code &&
     [4, 5, LAYOUT_VERSION].includes(savedVersion) &&
     saved.questionCount === questionCount && saved.columns === columns && saved.optionCount === optionCount &&
-    (saved.questionOrder === 'parallel' ? 'parallel' : 'sequential') === questionOrder;
+    (saved.questionOrder === 'parallel' ? 'parallel' : 'sequential') === questionOrder &&
+    normalizeQuestionSize(saved.questionSize) === questionSize;
   // القوالب القديمة المستوردة تحتفظ بفواصلها الأصلية؛ النماذج الجديدة تستخدم الفاصل الأوسع.
   const baseGutter = sameFormat
     ? (saved.gutter || (savedVersion === 4 ? LEGACY_COLUMN_GUTTER : savedVersion === 5 ? PREVIOUS_COLUMN_GUTTER : COLUMN_GUTTER))
@@ -1319,7 +1325,7 @@ function getQuestionLayout(format = {}) {
   const gutter = optionCount === 3 ? baseGutter + (sameFormat ? 0 : 36) : baseGutter;
   if (legacy) {
     return {
-      questionCount, columns, optionCount, legacy: true, rowsPerColumn: 12, gridX: GRID_X, gridY: GRID_Y,
+      questionCount, columns, optionCount, questionOrder, questionSize, legacy: true, rowsPerColumn: 12, gridX: GRID_X, gridY: GRID_Y,
       questions: ROW_Y.map((y, index) => ({
         question: index,
         column: 0,
@@ -1342,7 +1348,7 @@ function getQuestionLayout(format = {}) {
   // نثبت عرض الخلية والمسافة مثل تخطيط العمودين، ثم نزيد عرض الورقة عند الحاجة.
   const cellW = optionCount === 2 ? 120 : 76;
   // حدّ أقصى مضغوط للصفوف حتى يحيط الإطار بمنطقة الأسئلة بدل امتداده لأسفل الصفحة.
-  const rowH = Math.min(90, (PAGE_H - 170 - top - headerH) / rowsMax);
+  const rowH = Math.min(90, (PAGE_H - 170 - top - headerH) / rowsMax) * sizeScale;
   const drawRadius = Math.max(3, Math.min(cellW * 0.39, rowH * 0.37, 28));
   const colW = qw + optionCount * cellW;
   const totalW = columns * colW + (columns - 1) * gutter;
@@ -1379,13 +1385,13 @@ function getQuestionLayout(format = {}) {
   };
   if (sameFormat && Array.isArray(saved.questions) && saved.questions.length === questions.length) {
     return {
-      questionCount, columns, requestedColumns, optionCount, questionOrder, legacy: false, rowsMax, gutter, layoutVersion: savedVersion,
+      questionCount, columns, requestedColumns, optionCount, questionOrder, questionSize, legacy: false, rowsMax, gutter, layoutVersion: savedVersion,
       cellW: saved.cellW || cellW, rowH: saved.rowH || rowH, drawRadius: saved.drawRadius || drawRadius,
       sheetWidth: saved.sheetWidth || sheetWidth,
       qw, top, headerH, cols, questions: saved.questions, frame: saved.frame || frame,
     };
   }
-  return { questionCount, columns, requestedColumns, optionCount, questionOrder, legacy: false, rowsMax, gutter, layoutVersion: LAYOUT_VERSION, cellW, rowH, drawRadius, qw, top, headerH, cols, questions, frame, sheetWidth };
+  return { questionCount, columns, requestedColumns, optionCount, questionOrder, questionSize, legacy: false, rowsMax, gutter, layoutVersion: LAYOUT_VERSION, cellW, rowH, drawRadius, qw, top, headerH, cols, questions, frame, sheetWidth };
 }
 
 function saveAnswerTemplate(format, layout, renderHeight = PAGE_H) {
@@ -1400,6 +1406,7 @@ function saveAnswerTemplate(format, layout, renderHeight = PAGE_H) {
       columns: layout.columns,
       optionCount: layout.optionCount,
       questionOrder: layout.questionOrder || 'sequential',
+      questionSize: layout.questionSize || 'standard',
       code: format.code,
       cellW: layout.cellW,
       gutter: layout.gutter || COLUMN_GUTTER,
@@ -1872,13 +1879,13 @@ const arabicNumber = new Intl.NumberFormat('ar-EG', { useGrouping: false });
 const scoreTenthNumber = new Intl.NumberFormat('ar-EG', { useGrouping: false, minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const initialTemplate = loadAnswerTemplate();
 const initialTemplateIsCurrent = initialTemplate?.layoutVersion === LAYOUT_VERSION;
-let formFormat = { questionCount: initialTemplate?.questionCount || 14, columns: initialTemplate?.columns || 2, optionCount: initialTemplate?.optionCount || 4, questionOrder: initialTemplate?.questionOrder === 'parallel' ? 'parallel' : 'sequential', dynamic: true, code: initialTemplateIsCurrent ? initialTemplate.code : createUniqueDesignCode() };
+let formFormat = { questionCount: initialTemplate?.questionCount || 14, columns: initialTemplate?.columns || 2, optionCount: initialTemplate?.optionCount || 4, questionOrder: initialTemplate?.questionOrder === 'parallel' ? 'parallel' : 'sequential', questionSize: normalizeQuestionSize(initialTemplate?.questionSize), dynamic: true, code: initialTemplateIsCurrent ? initialTemplate.code : createUniqueDesignCode() };
 let currentExamId = null;
 function designCodeFor(format) {
   let map = {};
   try { map = JSON.parse(localStorage.getItem('sahih-format-codes') || '{}'); } catch (_) {}
   const layout = getQuestionLayout(format);
-  const key = [layout.layoutVersion || LAYOUT_VERSION, layout.questionCount, layout.columns, layout.optionCount, layout.questionOrder || 'sequential'].join('-') + (format.pages === 2 ? '-x2' : '');
+  const key = [layout.layoutVersion || LAYOUT_VERSION, layout.questionCount, layout.columns, layout.optionCount, layout.questionOrder || 'sequential', layout.questionSize || 'standard'].join('-') + (format.pages === 2 ? '-x2' : '');
   if (!map[key] || (format.code && map[key] !== format.code)) {
     map[key] = format.code || createUniqueDesignCode();
     try { localStorage.setItem('sahih-format-codes', JSON.stringify(map)); } catch (_) {}
@@ -2254,9 +2261,10 @@ function crc8(bits) {
   }
   return crc;
 }
-// المحتوى: رقم التصميم (٨ أرقام) وعدد الأسئلة والأعمدة والخيارات وترتيب الأسئلة، ثم خانة تحقق.
+// المحتوى: رقم التصميم (٨ أرقام) وعدد الأسئلة والأعمدة والخيارات والترتيب والحجم، ثم خانة تحقق.
 function barcodeBits(code, layout) {
-  const data = toBits(Number(code), 27) + toBits(layout.questionCount, 7) + toBits(layout.columns, 3) + toBits(layout.optionCount, 3) + (layout.questionOrder === 'parallel' ? '1' : '0');
+  const sizeBits = { standard: '00', small: '01', compact: '10' }[normalizeQuestionSize(layout.questionSize)] || '00';
+  const data = toBits(Number(code), 27) + toBits(layout.questionCount, 7) + toBits(layout.columns, 3) + toBits(layout.optionCount, 3) + (layout.questionOrder === 'parallel' ? '1' : '0') + sizeBits;
   return BARCODE_START + data + toBits(crc8(data), 8) + BARCODE_END;
 }
 function drawBarcode(context, code, layout, width, height) {
@@ -2276,8 +2284,8 @@ function readBarcode(image) {
     return data[p] * 0.299 + data[p + 1] * 0.587 + data[p + 2] * 0.114;
   };
   const center = barcodeCenterX(width), centerY = barcodeCenterY(height);
-  // نجرّب الباركود الجديد ذي خانة الترتيب، ثم القديم للتوافق مع الأوراق السابقة.
-  for (const count of [BARCODE_START.length + 49 + BARCODE_END.length, BARCODE_START.length + 48 + BARCODE_END.length]) {
+  // نجرّب الباركود ذي خانتي الترتيب والحجم، ثم الإصدارات السابقة للتوافق.
+  for (const count of [BARCODE_START.length + 51 + BARCODE_END.length, BARCODE_START.length + 49 + BARCODE_END.length, BARCODE_START.length + 48 + BARCODE_END.length]) {
     const module = barcodeModule(width, count);
     const along = Math.max(1, module * 0.22);
     // نجرّب إزاحات وتغيّرات طول بسيطة لتعويض عدم دقة تقويم الصورة.
@@ -2298,7 +2306,7 @@ function readBarcode(image) {
       return value < (low + high) / 2 ? '1' : '0';
     }).join('');
     if (!bits.startsWith(BARCODE_START) || !bits.endsWith(BARCODE_END)) continue;
-    const payloadLength = count === BARCODE_START.length + 49 + BARCODE_END.length ? 41 : 40;
+    const payloadLength = count === BARCODE_START.length + 51 + BARCODE_END.length ? 43 : count === BARCODE_START.length + 49 + BARCODE_END.length ? 41 : 40;
     const payload = bits.slice(4, 4 + payloadLength);
     if (crc8(payload) !== parseInt(bits.slice(4 + payloadLength, 12 + payloadLength), 2)) continue;
     return {
@@ -2306,7 +2314,8 @@ function readBarcode(image) {
       questionCount: parseInt(payload.slice(27, 34), 2),
       columns: parseInt(payload.slice(34, 37), 2),
       optionCount: parseInt(payload.slice(37, 40), 2),
-      questionOrder: payloadLength === 41 && payload[40] === '1' ? 'parallel' : 'sequential',
+      questionOrder: payloadLength >= 41 && payload[40] === '1' ? 'parallel' : 'sequential',
+      questionSize: payloadLength === 43 ? ({ '00': 'standard', '01': 'small', '10': 'compact' }[payload.slice(41, 43)] || 'standard') : 'standard',
     };
     }
   }
@@ -2314,7 +2323,7 @@ function readBarcode(image) {
 }
 function barcodeProblem(found, code, layout) {
   if (!found) return 'الصورة مرفوضة: لم يُقرأ باركود النموذج. صوّر ورقة الإجابة كاملة وبوضوح مع الباركود في منتصف أسفل الورقة.';
-  if (found.code !== String(code).padStart(8, '0') || found.questionCount !== layout.questionCount || found.columns !== layout.columns || found.optionCount !== layout.optionCount || found.questionOrder !== (layout.questionOrder === 'parallel' ? 'parallel' : 'sequential')) {
+  if (found.code !== String(code).padStart(8, '0') || found.questionCount !== layout.questionCount || found.columns !== layout.columns || found.optionCount !== layout.optionCount || found.questionOrder !== (layout.questionOrder === 'parallel' ? 'parallel' : 'sequential') || found.questionSize !== normalizeQuestionSize(layout.questionSize)) {
     return 'الصورة مرفوضة: الباركود يخص نموذجًا آخر غير النموذج الحالي.';
   }
   return '';
@@ -2401,7 +2410,7 @@ function drawAnswerSheet(canvas, scale = 1, page = 0) {
   // ارتفاع الورقة يتبع الإطار؛ لا نترك مساحة بيضاء أسفل الجدول.
   const height = layout.legacy ? PAGE_H : Math.min(PAGE_H, Math.ceil(layout.frame.bottom + 34));
   if (formFormat.pages !== 2) saveAnswerTemplate(formFormat, layout, height);
-  else localStorage.setItem('sahih-answer-template', JSON.stringify({ version: 2, layoutVersion: LAYOUT_VERSION, pages: 2, questionCount: formFormat.questionCount, columns: formFormat.columns, optionCount: formFormat.optionCount, questionOrder: formFormat.questionOrder || 'sequential', code: formFormat.code }));
+  else localStorage.setItem('sahih-answer-template', JSON.stringify({ version: 2, layoutVersion: LAYOUT_VERSION, pages: 2, questionCount: formFormat.questionCount, columns: formFormat.columns, optionCount: formFormat.optionCount, questionOrder: formFormat.questionOrder || 'sequential', questionSize: formFormat.questionSize || 'standard', code: formFormat.code }));
   canvas.width = width * scale;
   canvas.height = height * scale;
   const context = canvas.getContext('2d');
@@ -2550,6 +2559,7 @@ function updateBuilderFormat() {
     columns: Number(columnCountInput.value),
     optionCount: Number(optionCountInput.value),
     questionOrder: document.getElementById('questionOrder').value === 'parallel' ? 'parallel' : 'sequential',
+    questionSize: normalizeQuestionSize(document.getElementById('questionSize').value),
     dynamic: true,
     code: formFormat.code,
     pages: Number(document.getElementById('pageCount').value),
@@ -2559,7 +2569,7 @@ function updateBuilderFormat() {
     builderHint.classList.add('is-warning');
     return;
   }
-  const changed = ['questionCount', 'columns', 'optionCount', 'questionOrder', 'pages'].some(key => nextFormat[key] !== (formFormat[key] ?? (key === 'questionOrder' ? 'sequential' : 1)));
+  const changed = ['questionCount', 'columns', 'optionCount', 'questionOrder', 'questionSize', 'pages'].some(key => nextFormat[key] !== (formFormat[key] ?? ((key === 'questionOrder' || key === 'questionSize') ? (key === 'questionOrder' ? 'sequential' : 'standard') : 1)));
   if (changed) {
     const oldKey = [...answerKey];
     stopCamera();
@@ -2655,13 +2665,15 @@ async function importTemplateFile(event) {
     const optionCount = Math.max(2, Math.min(6, Math.round(Number(format.optionCount))));
     stopCamera();
     const questionOrder = format.questionOrder === 'parallel' ? 'parallel' : 'sequential';
-    formFormat = { questionCount, columns, optionCount, questionOrder, dynamic: true, code, pages: format.pages === 2 ? 2 : 1, savedTemplate: { ...template, code, questionOrder } };
+    const questionSize = normalizeQuestionSize(format.questionSize);
+    formFormat = { questionCount, columns, optionCount, questionOrder, questionSize, dynamic: true, code, pages: format.pages === 2 ? 2 : 1, savedTemplate: { ...template, code, questionOrder, questionSize } };
     document.getElementById('pageCount').value = String(formFormat.pages);
     pendingPage = null;
     questionCountInput.value = String(questionCount);
     columnCountInput.value = String(columns);
     optionCountInput.value = String(optionCount);
     document.getElementById('questionOrder').value = questionOrder;
+    document.getElementById('questionSize').value = questionSize;
     answerKey.splice(0, answerKey.length, ...Array.from({ length: questionCount }, (_, index) => {
       const value = packageData.answerKey?.[index];
       return Number.isInteger(value) && value >= 0 && value < optionCount ? value : null;
@@ -3597,6 +3609,7 @@ questionCountInput.addEventListener('input', updateBuilderFormat);
 columnCountInput.addEventListener('change', updateBuilderFormat);
 optionCountInput.addEventListener('change', updateBuilderFormat);
 document.getElementById('questionOrder').addEventListener('change', updateBuilderFormat);
+document.getElementById('questionSize').addEventListener('change', updateBuilderFormat);
 cameraOrientation.addEventListener('change', () => {
   syncCameraOrientation();
   renderCameraPreview();
@@ -3651,6 +3664,7 @@ if (formFormat.pages === 2) setTimeout(drawFormPreviews);
 columnCountInput.value = String(formFormat.columns);
 optionCountInput.value = String(formFormat.optionCount);
 document.getElementById('questionOrder').value = formFormat.questionOrder || 'sequential';
+document.getElementById('questionSize').value = formFormat.questionSize || 'standard';
 if (answerKey.length !== formFormat.questionCount) answerKey.splice(0, answerKey.length, ...Array(formFormat.questionCount).fill(null));
 renderKey();
 drawAnswerSheet(formPreview);
@@ -4379,13 +4393,15 @@ async function restoreExam(data) {
   if (restoredTemplate) localStorage.setItem('sahih-answer-template', JSON.stringify(restoredTemplate));
   else localStorage.removeItem('sahih-answer-template');
   const questionOrder = f.questionOrder === 'parallel' ? 'parallel' : 'sequential';
-  formFormat = { questionCount: f.questionCount, columns: f.columns, optionCount: f.optionCount, questionOrder, dynamic: true, code: f.code, pages: f.pages === 2 ? 2 : 1, ...(restoredTemplate ? { savedTemplate: { ...restoredTemplate, code: f.code, questionOrder } } : {}) };
+  const questionSize = normalizeQuestionSize(f.questionSize);
+  formFormat = { questionCount: f.questionCount, columns: f.columns, optionCount: f.optionCount, questionOrder, questionSize, dynamic: true, code: f.code, pages: f.pages === 2 ? 2 : 1, ...(restoredTemplate ? { savedTemplate: { ...restoredTemplate, code: f.code, questionOrder, questionSize } } : {}) };
   questionCountInput.value = String(f.questionCount);
   document.getElementById('pageCount').value = String(formFormat.pages);
   pendingPage = null;
   columnCountInput.value = String(f.columns);
   optionCountInput.value = String(f.optionCount);
   document.getElementById('questionOrder').value = questionOrder;
+  document.getElementById('questionSize').value = questionSize;
   answerKey.splice(0, answerKey.length, ...data.answerKey);
   results.splice(0, results.length, ...data.results);
   nextResultId = Number(data.nextResultId) || (results.reduce((m, r) => Math.max(m, r.id), 0) + 1);
