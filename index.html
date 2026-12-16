@@ -803,7 +803,7 @@ const SENS = { low: { blank: 0.30, gap: 0.08, review: 0.40, autoFaint: 0.07 }, b
 const ANSWERS = ['أ', 'ب', 'ج', 'د', 'هـ', 'و'];
 const PAGE_W = 900;
 const PAGE_H = Math.round(PAGE_W * 1273 / 900);
-const LAYOUT_VERSION = 7;
+const LAYOUT_VERSION = 8;
 const COLUMN_GUTTER = 84;
 const LEGACY_COLUMN_GUTTER = 30;
 const PREVIOUS_COLUMN_GUTTER = 48;
@@ -1355,7 +1355,7 @@ function getQuestionLayout(format = {}) {
     const rows = base + (column < extra ? 1 : 0);
     const right = startX + totalW - column * (colW + gutter);
     cols.push({ left: right - colW, right, rows });
-    for (let row = 0; row < rows; row++, index++) {
+    for (let row = 0; row < rows; row++) {
       const questionIndex = questionOrder === 'parallel' ? row * columns + column : index;
       const question = {
         question: questionIndex, column, row, drawRadius,
@@ -3596,6 +3596,7 @@ advancedSettingsToggle.addEventListener('click', () => {
 questionCountInput.addEventListener('input', updateBuilderFormat);
 columnCountInput.addEventListener('change', updateBuilderFormat);
 optionCountInput.addEventListener('change', updateBuilderFormat);
+document.getElementById('questionOrder').addEventListener('change', updateBuilderFormat);
 cameraOrientation.addEventListener('change', () => {
   syncCameraOrientation();
   renderCameraPreview();
