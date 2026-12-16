@@ -1,0 +1,44 @@
+Sahih — Arabic Answer Sheet Reader
+Sahih is a browser-based Arabic tool for creating multiple-choice answer sheets, setting an answer key, and grading completed sheets from a camera or image file. The interface is Arabic and uses a right-to-left layout.
+
+Features
+	•	Create configurable answer sheets with 1–100 questions, 1–4 columns, and 2–6 choices per question.
+	•	Download generated sheets as PNG images and import or export .sahih answer-sheet packages.
+	•	Scan answer sheets using a camera or selected image files, review uncertain marks, and grade responses against the current answer key.
+	•	Export results and analysis, and save exam data locally in the browser.
+	•	Install the app as a Progressive Web App (PWA); its static files can be cached for offline use after the first visit.
+
+Barcode and model matching
+New configurable answer sheets include a custom barcode that encodes the model identifier and layout information with a checksum. The scanner reads the barcode and rejects images when it cannot read a valid barcode or when the barcode does not match the current model. Use a sheet generated for the currently selected model; older printed sheets may need to be regenerated if they do not contain the barcode.
+
+The app retains a legacy-layout compatibility path. That path does not use barcode validation, so the barcode rejection behavior described above applies to configurable sheets.
+
+Privacy and local storage
+Image processing and grading run in the browser; the app does not upload answer-sheet images to an application server. Exam records and settings may be stored in the browser on the device using local storage and IndexedDB. Clearing the browser’s site data can remove locally saved records.
+
+Camera access is requested by the browser only when the camera feature is used. A deployed camera workflow should be served over HTTPS (localhost is also suitable for development).
+
+Run locally
+No package installation or build step is required. From the project directory, start a local static server:
+
+
+ python3 -m http.server 8000
+ 
+Then open http://localhost:8000 in a modern browser. Opening index.html directly may work for basic use, but a local HTTP server is recommended for service-worker and camera testing.
+
+Deploy with GitHub Pages
+	1.	Add README.md, index.html, sw.js, manifest.json, and all three PNG icons to the repository.
+	2.	In the repository, open Settings → Pages.
+	3.	Select Deploy from a branch, choose the branch containing the files, and set the folder to / (root).
+	4.	Save and open the Pages URL shown by GitHub.
+
+Keep the project description accurate and make sure the repository complies with the hosting platform’s terms. An English README can make a project easier to understand, but it cannot guarantee that GitHub or another host will approve or keep a repository available.
+
+Project files
+	•	index.html — application interface and browser-side scanning/grading logic.
+	•	sw.js — service worker for caching static app files.
+	•	manifest.json — PWA metadata.
+	•	icon-192.png, icon-512.png, apple-touch-icon.png — application icons.
+
+License
+This project does not include a license file. Add a license if you want to grant others explicit permission to use, modify, or redistribute the code.
