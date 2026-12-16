@@ -2366,7 +2366,7 @@ async function mergePages(first, second) {
   }));
   return {
     answers: [...first.answers, ...second.answers],
-    allScores: [...first.allScores, ...second.allScores],
+    allScores: { legacy: [...first.allScores.legacy, ...second.allScores.legacy], auto: [...first.allScores.auto, ...second.allScores.auto] },
     questions: [...move(first, a, b.width, 0), ...move(second, b, 0, 1)],
     preview: canvas.toDataURL('image/jpeg', 0.85), firstPreview: first.preview,
     pageWidths: [a.width, b.width], imageWidth: W, imageHeight: H, scanScale: first.scanScale,
