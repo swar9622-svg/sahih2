@@ -1776,7 +1776,9 @@ async function processImageSource(source, format = {}) {
         if (found) { rectified = candidate; break; }
       }
     }
-    const problem = barcodeProblem(found, format.code, layout);
+    // الرقم القديم مقبول أيضًا للأوراق المطبوعة سابقًا من هذا الجهاز
+    const expected = found?.code === format.sheetCode ? format.sheetCode : format.code;
+    const problem = barcodeProblem(found, expected, layout);
     if (problem) { const error = new Error(problem); error.rejected = true; throw error; }
   }
   if (document.getElementById('bwProcessing')?.checked) rectified = applyBlackWhite(rectified);
@@ -2329,13 +2331,19 @@ function drawQuestionNumber(context, number, centerX, centerY, size) {
 
 // ===== الاختبار بوجهين =====
 let pendingPage = null; // الوجه المصوَّر بانتظار الوجه الآخر
+// رقم الباركود يُشتق من إعدادات الورقة فقط، فيتطابق على كل الأجهزة.
+// الخانات: إصدار التخطيط، عدد الوجوه، عدد الأسئلة الكلي (٣)، الأعمدة، الخيارات، رقم الوجه.
+function sheetCode(format, page = 0) {
+  const layout = getQuestionLayout(format);
+  return `${LAYOUT_VERSION}${format.pages === 2 ? 2 : 1}${String(format.questionCount).padStart(3, '0')}${layout.columns}${layout.optionCount}${page}`;
+}
 function pageFormat(format, page) {
-  if (format.pages !== 2) return format;
+  if (format.pages !== 2) return { ...format, sheetCode: sheetCode(format) };
   const code = page ? String(Number(format.code) % 99999999 + 1).padStart(8, '0') : format.code;
-  return { ...format, pages: 1, savedTemplate: null, code, questionCount: format.questionCount / 2 };
+  return { ...format, sheetCode: sheetCode(format, page), pages: 1, savedTemplate: null, code, questionCount: format.questionCount / 2 };
 }
 async function scanSheet(source, format, guess = 0) {
-  if (format.pages !== 2) return processImageSource(source, format);
+  if (format.pages !== 2) return processImageSource(source, pageFormat(format, 0));
   const skip = document.getElementById('skipBarcode')?.checked;
   let failure;
   for (const page of skip ? [guess] : [guess, 1 - guess]) {
@@ -2471,7 +2479,7 @@ function drawAnswerSheet(canvas, scale = 1, page = 0) {
     });
   }
 
-  if (!layout.legacy) drawBarcode(context, pageFormat(formFormat, page).code, layout, width, height);
+  if (!layout.legacy) drawBarcode(context, sheetCode(formFormat, page), layout, width, height);
 
   // Registration squares remain at the exact coordinates used by the scanner.
   context.fillStyle = '#000';
@@ -2575,7 +2583,7 @@ async function downloadAnswerSheet(only) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `${formFormat.code}${formFormat.pages === 2 ? '-' + (page + 1) : ''}.png`;
+  link.download = `${sheetCode(formFormat, page)}.png`;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
