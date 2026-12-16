@@ -560,6 +560,7 @@ h1 { font-size: clamp(32px, 5.2vw, 48px); margin: 10px 0 8px; }
           <label class="builder-field" for="questionCount"><span>عدد الأسئلة</span><input id="questionCount" type="number" min="1" max="100" step="1" value="14" inputmode="numeric" /></label>
           <label class="builder-field" for="columnCount"><span>عدد الأعمدة</span><select id="columnCount"><option value="1">عمود واحد</option><option value="2" selected>عمودان</option><option value="3">٣ أعمدة</option><option value="4">٤ أعمدة</option></select></label>
           <label class="builder-field" for="optionCount"><span>الخيارات لكل سؤال</span><select id="optionCount"><option value="2">خياران</option><option value="3">٣ خيارات</option><option value="4" selected>٤ خيارات</option><option value="5">٥ خيارات</option><option value="6">٦ خيارات</option></select></label>
+          <label class="builder-field" for="pageCount"><span>صور الجدول</span><select id="pageCount"><option value="1">صورة واحدة</option><option value="2">صورتان (وجهان)</option></select></label>
         </div>
         <div class="sheet-preview-wrap">
           <canvas id="formPreview" width="900" height="1273" aria-label="معاينة ورقة الإجابة القابلة للطباعة"></canvas>
@@ -1289,6 +1290,7 @@ function refineGrid(rectified) {
 }
 
 function getQuestionLayout(format = {}) {
+  if (format.pages === 2) return getQuestionLayout({ ...format, pages: 1, savedTemplate: null, questionCount: Math.ceil(format.questionCount / 2) });
   const questionCount = Math.max(1, Math.min(100, Math.round(Number(format.questionCount) || 12)));
   const requestedColumns = Math.max(1, Math.min(4, Math.round(Number(format.columns) || 1)));
   const optionCount = Math.max(2, Math.min(6, Math.round(Number(format.optionCount) || 4)));
@@ -1855,7 +1857,7 @@ function designCodeFor(format) {
   let map = {};
   try { map = JSON.parse(localStorage.getItem('sahih-format-codes') || '{}'); } catch (_) {}
   const layout = getQuestionLayout(format);
-  const key = [layout.layoutVersion || LAYOUT_VERSION, layout.questionCount, layout.columns, layout.optionCount].join('-');
+  const key = [layout.layoutVersion || LAYOUT_VERSION, layout.questionCount, layout.columns, layout.optionCount].join('-') + (format.pages === 2 ? '-x2' : '');
   if (!map[key] || (format.code && map[key] !== format.code)) {
     map[key] = format.code || createUniqueDesignCode();
     try { localStorage.setItem('sahih-format-codes', JSON.stringify(map)); } catch (_) {}
@@ -2322,13 +2324,52 @@ function drawQuestionNumber(context, number, centerX, centerY, size) {
   });
 }
 
-function drawAnswerSheet(canvas, scale = 1) {
+// ===== الاختبار بوجهين =====
+let pendingPage = null; // الوجه المصوَّر بانتظار الوجه الآخر
+function pageFormat(format, page) {
+  if (format.pages !== 2) return format;
+  const code = page ? String(Number(format.code) % 99999999 + 1).padStart(8, '0') : format.code;
+  return { ...format, pages: 1, savedTemplate: null, code, questionCount: format.questionCount / 2 };
+}
+async function scanSheet(source, format, guess = 0) {
+  if (format.pages !== 2) return processImageSource(source, format);
+  const skip = document.getElementById('skipBarcode')?.checked;
+  let failure;
+  for (const page of skip ? [guess] : [guess, 1 - guess]) {
+    try { return { ...await processImageSource(source, pageFormat(format, page)), page }; }
+    catch (error) { if (!error.rejected) throw error; failure = error; }
+  }
+  throw failure;
+}
+async function mergePages(first, second) {
+  const a = await loadImg(first.preview), b = await loadImg(second.preview);
+  const W = a.width + b.width, H = Math.max(a.height, b.height);
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+  g.drawImage(b, 0, 0); g.drawImage(a, b.width, 0); // الوجه الأول على اليمين
+  const move = (part, image, offset, page) => part.questions.map(q => ({
+    ...q, page, xs: q.xs.map(x => (offset + x * image.width) / W),
+    questionX: (offset + q.questionX * image.width) / W,
+  }));
+  return {
+    answers: [...first.answers, ...second.answers],
+    allScores: [...first.allScores, ...second.allScores],
+    questions: [...move(first, a, b.width, 0), ...move(second, b, 0, 1)],
+    preview: canvas.toDataURL('image/jpeg', 0.85), firstPreview: first.preview,
+    pageWidths: [a.width, b.width], imageWidth: W, imageHeight: H, scanScale: first.scanScale,
+  };
+}
+
+function drawAnswerSheet(canvas, scale = 1, page = 0) {
   const layout = getQuestionLayout(formFormat);
   const width = layout.sheetWidth || 900;
   const headerOffset = (width - 900) / 2;
   // ارتفاع الورقة يتبع الإطار؛ لا نترك مساحة بيضاء أسفل الجدول.
   const height = layout.legacy ? PAGE_H : Math.min(PAGE_H, Math.ceil(layout.frame.bottom + 34));
-  saveAnswerTemplate(formFormat, layout, height);
+  if (formFormat.pages !== 2) saveAnswerTemplate(formFormat, layout, height);
+  else localStorage.setItem('sahih-answer-template', JSON.stringify({ version: 2, layoutVersion: LAYOUT_VERSION, pages: 2, questionCount: formFormat.questionCount, columns: formFormat.columns, optionCount: formFormat.optionCount, code: formFormat.code }));
   canvas.width = width * scale;
   canvas.height = height * scale;
   const context = canvas.getContext('2d');
@@ -2407,7 +2448,7 @@ function drawAnswerSheet(canvas, scale = 1) {
     context.strokeStyle = '#172a23';
     layout.questions.forEach(question => {
       const y = question.y * PAGE_H;
-      const number = question.question + 1;
+      const number = question.question + 1 + page * layout.questionCount;
       const numberWidth = questionNumberWidth(String(number).split('').map(Number));
       const bubbleEdge = question.xs[0] * width + drawRadius + 5;
       const rightEdge = layout.cols[question.column].right + 14;
@@ -2427,7 +2468,7 @@ function drawAnswerSheet(canvas, scale = 1) {
     });
   }
 
-  if (!layout.legacy) drawBarcode(context, formFormat.code, layout, width, height);
+  if (!layout.legacy) drawBarcode(context, pageFormat(formFormat, page).code, layout, width, height);
 
   // Registration squares remain at the exact coordinates used by the scanner.
   context.fillStyle = '#000';
@@ -2436,6 +2477,18 @@ function drawAnswerSheet(canvas, scale = 1) {
     const markerY = yRatio * height;
     context.fillRect(xRatio * width - markerSize / 2, markerY - markerSize / 2, markerSize, markerSize);
   }
+}
+
+function drawFormPreviews() {
+  let second = document.getElementById('formPreview2');
+  if (!second) {
+    second = formPreview.cloneNode(); second.id = 'formPreview2';
+    second.setAttribute('aria-label', 'معاينة الوجه الثاني');
+    formPreview.after(second);
+  }
+  second.hidden = formFormat.pages !== 2;
+  if (!second.hidden) drawAnswerSheet(second, 1, 1);
+  drawAnswerSheet(formPreview);
 }
 
 function updateBuilderFormat() {
@@ -2452,11 +2505,18 @@ function updateBuilderFormat() {
     optionCount: Number(optionCountInput.value),
     dynamic: true,
     code: formFormat.code,
+    pages: Number(document.getElementById('pageCount').value),
   };
-  const changed = ['questionCount', 'columns', 'optionCount'].some(key => nextFormat[key] !== formFormat[key]);
+  if (nextFormat.pages === 2 && questionCount % 2) {
+    builderHint.textContent = 'مع الصورتين اختر عددًا زوجيًا من الأسئلة (مثل ٤٠).';
+    builderHint.classList.add('is-warning');
+    return;
+  }
+  const changed = ['questionCount', 'columns', 'optionCount', 'pages'].some(key => nextFormat[key] !== (formFormat[key] ?? 1));
   if (changed) {
     const oldKey = [...answerKey];
     stopCamera();
+    pendingPage = null;
     designCodeFor(formFormat);
     nextFormat.code = designCodeFor({ ...nextFormat, code: '' });
     formFormat = nextFormat;
@@ -2469,7 +2529,7 @@ function updateBuilderFormat() {
     builderHint.textContent = 'إعداداتك الحالية تطابق مفتاح الإجابة أدناه.';
     builderHint.classList.remove('is-warning');
   }
-  drawAnswerSheet(formPreview);
+  drawFormPreviews();
   if (changed) scheduleAutoSave();
   const layout = getQuestionLayout(formFormat);
   if (!layout.legacy) {
@@ -2486,8 +2546,9 @@ function updateBuilderFormat() {
 }
 
 async function downloadAnswerSheet() {
+  for (let page = 0; page < (formFormat.pages === 2 ? 2 : 1); page++) {
   const output = document.createElement('canvas');
-  drawAnswerSheet(output, 2);
+  drawAnswerSheet(output, 2, page);
   const blob = await new Promise(resolve => output.toBlob(resolve, 'image/png'));
   if (!blob) {
     showToast('تعذر إنشاء الصورة. حاول مرة أخرى.');
@@ -2496,9 +2557,10 @@ async function downloadAnswerSheet() {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `${formFormat.code}.png`;
+  link.download = `${formFormat.code}${formFormat.pages === 2 ? '-' + (page + 1) : ''}.png`;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
   showToast('تم تنزيل ورقة الإجابة كصورة PNG.');
 }
 
@@ -2544,7 +2606,9 @@ async function importTemplateFile(event) {
     const columns = Math.max(1, Math.min(4, Math.round(Number(format.columns))));
     const optionCount = Math.max(2, Math.min(6, Math.round(Number(format.optionCount))));
     stopCamera();
-    formFormat = { questionCount, columns, optionCount, dynamic: true, code, savedTemplate: { ...template, code } };
+    formFormat = { questionCount, columns, optionCount, dynamic: true, code, pages: format.pages === 2 ? 2 : 1, savedTemplate: { ...template, code } };
+    document.getElementById('pageCount').value = String(formFormat.pages);
+    pendingPage = null;
     questionCountInput.value = String(questionCount);
     columnCountInput.value = String(columns);
     optionCountInput.value = String(optionCount);
@@ -2554,7 +2618,7 @@ async function importTemplateFile(event) {
     }));
     localStorage.setItem('sahih-answer-template', JSON.stringify(template));
     renderKey();
-    drawAnswerSheet(formPreview);
+    drawFormPreviews();
     builderHint.textContent = `تم استيراد التصميم ${code} واستخدام إحداثياته في التصحيح.`;
     builderHint.classList.remove('is-warning');
     showToast(`تم استيراد التصميم ${code} بنجاح.`);
@@ -3010,6 +3074,11 @@ function captureFromCamera(stableFrame) {
   processSource(canvas, true).then(rejection => {
     const resume = () => { if (!liveOpen) { livePaused = false; needsNewSheet = false; resetCaptureStability(); } };
     if (!rejection) { resume(); return; }
+    if (rejection.partial) {
+      // ننتظر قلب الورقة قبل الالتقاط التالي
+      livePaused = false; resetCaptureStability(); needsNewSheet = true;
+      return;
+    }
     // تبقى رسالة الرفض ظاهرة قليلًا قبل أن تعود الكاميرا للالتقاط.
     cameraStatus.textContent = rejection;
     showToast(rejection);
@@ -3023,10 +3092,11 @@ async function processAnswerKeySource(source) {
   setBusy(true);
   showMessage('نقرأ مفتاح الإجابة من الصورة…', 'info');
   try {
-    const result = await processImageSource(source, scanFormat);
+    const result = await scanSheet(source, scanFormat);
     let detected = 0;
     let uncertain = 0;
-    answerKey.splice(0, answerKey.length, ...result.answers.map(row => {
+    const half = result.answers.length;
+    answerKey.splice((result.page || 0) * half, half, ...result.answers.map(row => {
       if (row.answer === null || row.answer === undefined) return null;
       detected++;
       if (row.status !== 'read') uncertain++;
@@ -3037,7 +3107,8 @@ async function processAnswerKeySource(source) {
     const message = uncertain
       ? `تم تسجيل ${arabicNumber.format(detected)} إجابة، لكن ${arabicNumber.format(uncertain)} تحتاج مراجعة.`
       : `تم تسجيل مفتاح الإجابة كاملًا: ${arabicNumber.format(detected)} إجابة.`;
-    showMessage(message, uncertain ? 'info' : 'success');
+    const rest = scanFormat.pages === 2 && answerKey.includes(null) ? ' صوّر الآن الوجه الآخر من النموذج.' : '';
+    showMessage(message + rest, uncertain ? 'info' : 'success');
     scheduleAutoSave();
   } catch (error) {
     showMessage(error?.message || 'تعذر قراءة مفتاح الإجابة. تأكد من وضوح التظليل وظهور العلامات الأربع.', 'error');
@@ -3059,12 +3130,23 @@ async function processSource(source, live = false) {
   setBusy(true);
   showMessage('نحلّل الصورة داخل جهازك ونبحث عن العلامات…', 'info');
   try {
-    const result = await processImageSource(source, scanFormat);
+    let result = await scanSheet(source, scanFormat, pendingPage ? 1 - pendingPage.page : 0);
+    if (scanFormat.pages === 2) {
+      if (!pendingPage || pendingPage.page === result.page || pendingPage.code !== scanFormat.code) {
+        pendingPage = { ...result, code: scanFormat.code };
+        const note = `تم تصوير الوجه ${result.page ? 'الثاني' : 'الأول'}؛ صوّر الوجه ${result.page ? 'الأول' : 'الثاني'} للطالب نفسه.`;
+        showMessage(note, 'info'); showToast(note);
+        return { partial: note };
+      }
+      const [first, second] = result.page ? [pendingPage, result] : [result, pendingPage];
+      result = await mergePages(first, second);
+      pendingPage = null;
+    }
     const answers = result.answers.map(row => ({
       ...row,
       requiresReview: row.status === 'review' || row.status === 'ambiguous',
     }));
-    results.unshift({ id: nextResultId++, answers, allScores: result.allScores, preview: result.preview, imageWidth: result.imageWidth, imageHeight: result.imageHeight, answerKey: scanAnswerKey, format: scanFormat, questions: result.questions, scanScale: result.scanScale });
+    results.unshift({ id: nextResultId++, answers, allScores: result.allScores, preview: result.preview, imageWidth: result.imageWidth, imageHeight: result.imageHeight, answerKey: scanAnswerKey, format: scanFormat, questions: result.questions, scanScale: result.scanScale, firstPreview: result.firstPreview, pageWidths: result.pageWidths });
     renderResults();
     scheduleAutoSave();
     hideMessage();
@@ -3113,7 +3195,7 @@ function createReviewGrid(result) {
   return grid;
 }
 
-function createAnswerGrid(result, include) {
+function createAnswerGrid(result, include, page = null) {
   const layout = getQuestionLayout(result.format);
   const places = result.questions?.length ? result.questions : layout.questions;
   const columnOf = index => places[index]?.column || 0;
@@ -3129,7 +3211,7 @@ function createAnswerGrid(result, include) {
     return column;
   });
   result.answers.forEach((row, index) => {
-    if (include(row)) columns[columnOf(index)].append(createAnswerCell(result, row, index, result.answerKey));
+    if (include(row) && (page === null || places[index]?.page === page)) columns[columnOf(index)].append(createAnswerCell(result, row, index, result.answerKey));
   });
   return grid;
 }
@@ -3276,8 +3358,8 @@ function renderResults() {
     preview.addEventListener('click', () => openResultZoom(preview.src));
     annotateResult(result).then(c => {
       preview.src = c.toDataURL('image/jpeg', 0.8);
-      makeNameStrip(preview.src, body);
-    }).catch(() => makeNameStrip(preview.src, body));
+      makeNameStrip(result.firstPreview || preview.src, body);
+    }).catch(() => makeNameStrip(result.firstPreview || preview.src, body));
     body.append(preview);
     if (grade.review && !editing) {
       const reviewGrid = createReviewGrid(result);
@@ -3290,15 +3372,25 @@ function renderResults() {
     if (editing) {
       const panel = document.createElement('div');
       panel.className = 'edit-panel';
-      const sheet = document.createElement('img');
-      sheet.className = 'edit-sheet';
-      sheet.alt = 'ورقة الطالب — اضغط للتكبير';
-      sheet.width = result.imageWidth || PAGE_W;
-      sheet.height = result.imageHeight || PAGE_H;
-      sheet.src = result.preview;
-      sheet.addEventListener('click', () => openResultZoom(sheet.src));
-      annotateResult(result, { highlightAuto: true }).then(c => { sheet.src = c.toDataURL('image/jpeg', 0.9); }).catch(() => {});
-      panel.append(sheet, createAnswerGrid(result, () => true));
+      const parts = (result.pageWidths || [null]).map((width, page) => {
+        const sheet = document.createElement('img');
+        sheet.className = 'edit-sheet';
+        sheet.alt = 'ورقة الطالب — اضغط للتكبير';
+        sheet.width = width || result.imageWidth || PAGE_W;
+        sheet.height = result.imageHeight || PAGE_H;
+        if (!width) sheet.src = result.preview;
+        sheet.addEventListener('click', () => openResultZoom(sheet.src));
+        const grid = createAnswerGrid(result, () => true, result.pageWidths ? page : null);
+        panel.append(sheet, grid);
+        return sheet;
+      });
+      annotateResult(result, { highlightAuto: true }).then(c => parts.forEach((sheet, page) => {
+        if (!result.pageWidths) { sheet.src = c.toDataURL('image/jpeg', 0.9); return; }
+        const crop = document.createElement('canvas');
+        crop.width = result.pageWidths[page]; crop.height = c.height;
+        crop.getContext('2d').drawImage(c, page ? 0 : result.pageWidths[1], 0, crop.width, c.height, 0, 0, crop.width, c.height);
+        sheet.src = crop.toDataURL('image/jpeg', 0.9);
+      })).catch(() => {});
       if (result.allScores) {
         panel.append(createAutoToggles(autoStateOf(result), (auto, max) => {
           if (!editBackups.has(result)) editBackups.set(result, { answers: JSON.parse(JSON.stringify(result.answers)), reviewAuto: result.reviewAuto, reviewMax: result.reviewMax, reviewAutoUsed: result.reviewAutoUsed });
@@ -3458,6 +3550,10 @@ window.addEventListener('pagehide', stopCamera);
 window.addEventListener('beforeunload', stopCamera);
 renderKey();
 questionCountInput.value = String(formFormat.questionCount);
+formFormat.pages = initialTemplate?.pages === 2 ? 2 : 1;
+document.getElementById('pageCount').value = String(formFormat.pages);
+document.getElementById('pageCount').addEventListener('change', updateBuilderFormat);
+if (formFormat.pages === 2) setTimeout(drawFormPreviews);
 columnCountInput.value = String(formFormat.columns);
 optionCountInput.value = String(formFormat.optionCount);
 if (answerKey.length !== formFormat.questionCount) answerKey.splice(0, answerKey.length, ...Array(formFormat.questionCount).fill(null));
@@ -3514,6 +3610,7 @@ clearResultsInput.addEventListener('keydown', event => {
 clearResultsConfirmButton.addEventListener('click', () => {
   if (!currentExamId || clearResultsInput.value.trim() !== 'موافق') return;
   results.length = 0;
+  pendingPage = null;
   nextResultId = 1;
   renderResults();
   scheduleAutoSave();
@@ -3582,7 +3679,7 @@ async function openGradeSheet(){
     scoreCell.append(scoreText,slash,denominator);
     tr.append(nameCell,scoreCell);
     fragment.append(tr);
-    imageTasks.push(createNameStripDataUrl(result.preview).then(async src=>{
+    imageTasks.push(createNameStripDataUrl(result.firstPreview || result.preview).then(async src=>{
       nameImage.src=src;
       nameImage.alt=`صورة الاسم في الورقة ${arabicNumber.format(result.id)}`;
       try{await nameImage.decode();}catch(e){}
@@ -3660,7 +3757,7 @@ async function composeGradeSheetPages(){
       g.strokeStyle='#cbd3cd'; g.lineWidth=1.5; g.strokeRect(M,rowY,TABLE_W,ROW);
       g.beginPath(); g.moveTo(M+GRADE_W,rowY); g.lineTo(M+GRADE_W,rowY+ROW); g.stroke();
       try{
-        const crop=await createNameStripDataUrl(result.preview);
+        const crop=await createNameStripDataUrl(result.firstPreview || result.preview);
         const image=await loadGradeSheetImage(crop);
         const maxW=NAME_W-28,maxH=ROW-24,scale=Math.min(maxW/image.naturalWidth,maxH/image.naturalHeight);
         const iw=image.naturalWidth*scale,ih=image.naturalHeight*scale;
@@ -4059,6 +4156,7 @@ function resetWorkingTest({ clearTitle = true } = {}) {
   stopCamera();
   answerKey.splice(0, answerKey.length, ...Array(formFormat.questionCount).fill(null));
   results.length = 0;
+  pendingPage = null;
   nextResultId = 1;
   if (clearTitle) examTitleEl.value = '';
   examMaxEl.value = '';
@@ -4185,8 +4283,10 @@ async function restoreExam(data) {
   if (restoredTemplate?.code !== f.code) restoredTemplate = null;
   if (restoredTemplate) localStorage.setItem('sahih-answer-template', JSON.stringify(restoredTemplate));
   else localStorage.removeItem('sahih-answer-template');
-  formFormat = { questionCount: f.questionCount, columns: f.columns, optionCount: f.optionCount, dynamic: true, code: f.code, ...(restoredTemplate ? { savedTemplate: { ...restoredTemplate, code: f.code } } : {}) };
+  formFormat = { questionCount: f.questionCount, columns: f.columns, optionCount: f.optionCount, dynamic: true, code: f.code, pages: f.pages === 2 ? 2 : 1, ...(restoredTemplate ? { savedTemplate: { ...restoredTemplate, code: f.code } } : {}) };
   questionCountInput.value = String(f.questionCount);
+  document.getElementById('pageCount').value = String(formFormat.pages);
+  pendingPage = null;
   columnCountInput.value = String(f.columns);
   optionCountInput.value = String(f.optionCount);
   answerKey.splice(0, answerKey.length, ...data.answerKey);
@@ -4215,7 +4315,7 @@ async function restoreExam(data) {
   document.getElementById('skipBarcode').checked = opt.skipBarcode === true;
   syncAutoPickMax();
   renderKey();
-  drawAnswerSheet(formPreview);
+  drawFormPreviews();
   renderResults();
   hideMessage();
 }
