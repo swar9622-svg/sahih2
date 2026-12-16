@@ -269,7 +269,7 @@ h1 em { color: var(--green); font-style: normal; }
 .builder-field :focus { outline: 2px solid #8cc4ad; outline-offset: 1px; }
 .builder-note { margin: -5px 0 14px; color: var(--muted); font-size: 11px; line-height: 1.7; }
 .sheet-preview-wrap { display: flex; justify-content: center; padding: 11px; background: #f3f5f2; border: 1px solid var(--line); border-radius: 13px; }
-#formPreview { display: block; width: min(100%, 440px); height: auto; background: #fff; box-shadow: 0 3px 15px #14231d1b; }
+#formPreview, #formPreview2 { display: block; width: min(100%, 440px); height: auto; background: #fff; box-shadow: 0 3px 15px #14231d1b; }
 .builder-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
 .builder-hint { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
 .builder-hint.is-warning { color: var(--amber); }
@@ -284,6 +284,9 @@ h1 em { color: var(--green); font-style: normal; }
   .builder-actions { display: grid; grid-template-columns: 1fr 1fr; }
   .builder-actions .button { width: 100%; }
   #downloadForm { grid-column: 1 / -1; }
+.sheet-preview-wrap { flex-direction: column; align-items: center; gap: 10px; }
+#formPreview2[hidden], .page-download[hidden], #downloadForm[hidden] { display: none; }
+.page-download { width: min(100%, 440px); }
 }
 
 .key-grid[data-options="5"], .key-grid[data-options="6"] { column-count: 1; }
@@ -2489,6 +2492,20 @@ function drawFormPreviews() {
   second.hidden = formFormat.pages !== 2;
   if (!second.hidden) drawAnswerSheet(second, 1, 1);
   drawAnswerSheet(formPreview);
+  // زر تنزيل مستقل تحت كل وجه
+  [formPreview, second].forEach((canvas, page) => {
+    let button = document.getElementById('pageDownload' + page);
+    if (!button) {
+      button = document.createElement('button');
+      button.type = 'button'; button.id = 'pageDownload' + page;
+      button.className = 'button button-primary page-download';
+      button.textContent = `↓ تنزيل الوجه ${page ? 'الثاني' : 'الأول'} PNG`;
+      button.addEventListener('click', () => downloadAnswerSheet(page));
+      canvas.after(button);
+    }
+    button.hidden = second.hidden;
+  });
+  downloadFormButton.hidden = !second.hidden;
 }
 
 function updateBuilderFormat() {
@@ -2545,8 +2562,9 @@ function updateBuilderFormat() {
   }
 }
 
-async function downloadAnswerSheet() {
+async function downloadAnswerSheet(only) {
   for (let page = 0; page < (formFormat.pages === 2 ? 2 : 1); page++) {
+    if (typeof only === 'number' && page !== only) continue;
   const output = document.createElement('canvas');
   drawAnswerSheet(output, 2, page);
   const blob = await new Promise(resolve => output.toBlob(resolve, 'image/png'));
