@@ -801,8 +801,8 @@ const SENS = { low: { blank: 0.30, gap: 0.08, review: 0.40, autoFaint: 0.07 }, b
 const ANSWERS = ['أ', 'ب', 'ج', 'د', 'هـ', 'و'];
 const PAGE_W = 900;
 const PAGE_H = Math.round(PAGE_W * 1273 / 900);
-const LAYOUT_VERSION = 6;
-const COLUMN_GUTTER = 60;
+const LAYOUT_VERSION = 7;
+const COLUMN_GUTTER = 84;
 const LEGACY_COLUMN_GUTTER = 30;
 const PREVIOUS_COLUMN_GUTTER = 48;
 const OPTION_X = [0.5856, 0.4604, 0.3369, 0.2126];
@@ -1307,9 +1307,12 @@ function getQuestionLayout(format = {}) {
     [4, 5, LAYOUT_VERSION].includes(savedVersion) &&
     saved.questionCount === questionCount && saved.columns === columns && saved.optionCount === optionCount;
   // القوالب القديمة المستوردة تحتفظ بفواصلها الأصلية؛ النماذج الجديدة تستخدم الفاصل الأوسع.
-  const gutter = sameFormat
+  const baseGutter = sameFormat
     ? (saved.gutter || (savedVersion === 4 ? LEGACY_COLUMN_GUTTER : savedVersion === 5 ? PREVIOUS_COLUMN_GUTTER : COLUMN_GUTTER))
     : COLUMN_GUTTER;
+  // في تخطيط 3 خيارات نستخدم تباعد الدوائر نفسه الخاص بـ4 خيارات،
+  // ونستثمر المساحة المتبقية في الفاصل بين الأعمدة.
+  const gutter = optionCount === 3 ? baseGutter + (sameFormat ? 0 : 36) : baseGutter;
   if (legacy) {
     return {
       questionCount, columns, optionCount, legacy: true, rowsPerColumn: 12, gridX: GRID_X, gridY: GRID_Y,
@@ -1327,10 +1330,13 @@ function getQuestionLayout(format = {}) {
   }
 
   const margin = 48, headerH = 38, top = 132;
-  const qw = questionCount > 99 ? 52 : 42;
+  const spaced = gutter >= 84;
+  const qw = optionCount === 3
+    ? (questionCount > 99 ? 78 : 72)
+    : questionCount > 99 ? (spaced ? 62 : 52) : (spaced ? 56 : 42);
   const rowsMax = Math.ceil(questionCount / columns);
   // نثبت عرض الخلية والمسافة مثل تخطيط العمودين، ثم نزيد عرض الورقة عند الحاجة.
-  const cellW = optionCount === 2 ? 120 : optionCount === 3 ? 101 : 76;
+  const cellW = optionCount === 2 ? 120 : 76;
   // حدّ أقصى مضغوط للصفوف حتى يحيط الإطار بمنطقة الأسئلة بدل امتداده لأسفل الصفحة.
   const rowH = Math.min(90, (PAGE_H - 170 - top - headerH) / rowsMax);
   const drawRadius = Math.max(3, Math.min(cellW * 0.39, rowH * 0.37, 28));
@@ -1350,7 +1356,7 @@ function getQuestionLayout(format = {}) {
         question: index, column, row, drawRadius,
         y: (top + headerH + (row + 0.5) * rowH) / PAGE_H,
         radius: Math.max(3, drawRadius * 0.54),
-        questionX: (right - qw / 2) / sheetWidth,
+        questionX: (right - (spaced ? (questionCount > 99 ? 21 : 16) : qw / 2)) / sheetWidth,
         xs: Array.from({ length: optionCount }, (_, o) => (right - qw - (o + 0.5) * cellW) / sheetWidth),
       });
     }
@@ -2335,7 +2341,7 @@ let pendingPage = null; // الوجه المصوَّر بانتظار الوجه
 // الخانات: إصدار التخطيط، عدد الوجوه، عدد الأسئلة الكلي (٣)، الأعمدة، الخيارات، رقم الوجه.
 function sheetCode(format, page = 0) {
   const layout = getQuestionLayout(format);
-  return `${layout.cellW > 76 ? 7 : LAYOUT_VERSION}${format.pages === 2 ? 2 : 1}${String(format.questionCount).padStart(3, '0')}${layout.columns}${layout.optionCount}${page}`;
+  return `${layout.gutter >= 84 ? 8 : layout.cellW > 76 ? 7 : LAYOUT_VERSION}${format.pages === 2 ? 2 : 1}${String(format.questionCount).padStart(3, '0')}${layout.columns}${layout.optionCount}${page}`;
 }
 function pageFormat(format, page) {
   if (format.pages !== 2) return { ...format, sheetCode: sheetCode(format) };
